@@ -197,13 +197,37 @@ FROM {{ source('elt_source', 'RAW_GITHUB_EVENTS') }}
 WHERE public = TRUE
 Materialized as a `table`.
 
-## Future Improvements
 
-- [ ] Parameterize date range (currently hardcoded to 2026-01-01) to use `{{ scheduled_start_time }}` or Prefect parameters
-- [ ] Add data quality tests with dbt tests (`unique`, `not_null`)
-- [ ] Add S3 partitioning by date: `elt/raw/year=2026/month=01/day=01/github.parquet`
-- [ ] Add Slack / email alerting on Prefect flow failure
-- [ ] Add incremental dbt model instead of full refresh
+| **Containerization** | Docker, Docker Compose |
+
+## Running with Docker (Recommended)
+
+The entire stack (Prefect Server + Prefect Worker + dbt + Snowflake connectors) is containerized with **Docker Compose** for reproducible, one-command execution.
+
+### Prerequisites
+- Docker & Docker Compose installed
+- Host credentials configured at `~/.aws` (profile `samson-elt`) and `~/.dbt/profiles.yml`
+
+### Start the Stack
+```bash
+docker compose up --build -d
+```
+
+This automatically:
+1. Starts the **Prefect 3 Server** with health checks and persistent volume storage (`prefect_data`)
+2. Creates the `elt-pool` process work pool and deploys `EXTRACTING-LOADING-FLOW/elt-flow` from `prefect.yaml`
+3. Starts the **Prefect Worker** (`elt`) running as a non-root user (`uid=1000`) with read-only credential mounts (`~/.aws` and `~/.dbt`)
+
+### Monitor & Trigger Runs
+- **Prefect UI:** Open `http://localhost:4200/deployments` → select **`EXTRACTING-LOADING-FLOW/elt-flow`** → click **Quick Run**
+- **Inspect Pipeline Logs:**
+  ```bash
+  docker compose exec elt cat /home/ubuntu/ELT/app.log
+  ```
+- **Stop the Stack:**
+  ```bash
+  docker compose down
+  ```
 
 ## Author
 
