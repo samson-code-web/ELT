@@ -1,0 +1,22 @@
+# Virtual environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Secrets & local configs
+.env
+*.json
+profiles.yml
+
+# dbt generated artifacts (rebuilt inside container)
+elt_project/target/
+elt_project/dbt_packages/
+elt_project/logs/
+
+# Git & Docker metadata
+.git/
+.gitignore
+Dockerfile
+docker-compose.yaml
+.dockerignore
