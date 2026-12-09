@@ -209,10 +209,3 @@ Materialized as a `table`.
 
 Samson — ELT / Data Engineering Project
 
----
-
-That's it. Paste that in, commit it.
-
-Pro tip: GitHub will render that architecture diagram and the tables really clean. Recruiters love a README that explains *why* you made decisions, not just *what* you did — that's why I added the Error Handling section. That's your 9/10 code talking.
-
-Want me to also write a short LinkedIn post version of this project so you can post it?
