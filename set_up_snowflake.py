@@ -1,11 +1,12 @@
-from dbt.clients.yaml_helper import load_yaml_text
-from dbt.config.renderer import ProfileRenderer
-from dbt.config.profile import Profile
-from dbt.flags import set_from_args
-import snowflake.connector as sf
+import logging
 from argparse import Namespace
 from pathlib import Path
-import logging
+
+import snowflake.connector as sf
+from dbt.clients.yaml_helper import load_yaml_text
+from dbt.config.profile import Profile
+from dbt.config.renderer import ProfileRenderer
+from dbt.flags import set_from_args
 
 logger = logging.getLogger(f'elt{__name__}')
 
@@ -24,28 +25,29 @@ def setting_up_snowflake():
 
     creds = profile.credentials
 
-    with sf.connect(
-    user=creds.user,
-    password=creds.password,
-    account=creds.account,
-    warehouse=creds.warehouse,
-    database=creds.database,
-    schema=creds.schema,
-    role=creds.role,
-    authenticator=creds.authenticator,
-    enable_server_session_keep_alive_auto_detection=False) as conn :
+    with (
+        sf.connect(
+            user=creds.user,
+            password=creds.password,
+            account=creds.account,
+            warehouse=creds.warehouse,
+            database=creds.database,
+            schema=creds.schema,
+            role=creds.role,
+            authenticator=creds.authenticator,
+            enable_server_session_keep_alive_auto_detection=False,
+        ) as conn, conn.cursor() as cursor,):
+        logger.info("trying to use the right database...")
+        cursor.execute("USE DATABASE TEST_DATABASE;")
 
-        with conn.cursor() as cursor:
-            logger.info("trying to use the right database...")
-            cursor.execute("USE DATABASE TEST_DATABASE;")
-            logger.info("database successfully selected")
+        logger.info("database successfully selected")
 
-            logger.info("trying to use the right schema...")
-            cursor.execute("USE SCHEMA RAW;")
-            logger.info("schema successfully selected")
+        logger.info("trying to use the right schema...")
+        cursor.execute("USE SCHEMA RAW;")
+        logger.info("schema successfully selected")
 
-            logger.info("trying to create the RAW_GITHUB_EVENTS table...")
-            cursor.execute('''
+        logger.info("trying to create the RAW_GITHUB_EVENTS table...")
+        cursor.execute('''
                 CREATE TABLE IF NOT EXISTS RAW_GITHUB_EVENTS (
                     id VARCHAR,
                     type VARCHAR,
@@ -56,13 +58,13 @@ def setting_up_snowflake():
                     created_at TIMESTAMP_NTZ,
                     org VARIANT);'''
             )
-            logger.info("RAW_GITHUB_EVENTS table successfully created")
+        logger.info("RAW_GITHUB_EVENTS table successfully created")
 
-            logger.info("trying to upload the parquet file from s3_bucket...")
-            cursor.execute("""
+        logger.info("trying to upload the parquet file from s3_bucket...")
+        cursor.execute("""
                         COPY INTO RAW_GITHUB_EVENTS
                         FROM @S3_STAGE/raw/github.parquet
                         FILE_FORMAT = (TYPE = 'PARQUET')
                         MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE;""")
 
-            logger.info("parquet file successfully uploaded")
+        logger.info("parquet file successfully uploaded")
