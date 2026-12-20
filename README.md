@@ -1,235 +1,147 @@
+GitHub Events ELT Pipeline
 
----
-# GitHub Events ELT Pipeline
-
-An end-to-end ELT pipeline that extracts GitHub public events from GH Archive, loads them into AWS S3 and Snowflake, and transforms them with dbt — orchestrated by Prefect.
-
+An end-to-end ELT pipeline that extracts GitHub public events from GH Archive, loads them into AWS S3 then in Snowflake, and transforms them with dbt — orchestrated by Prefect, containerized with Docker Compose, and validated automatically via GitHub Actions CI/CD with keyless AWS OIDC authentication.
 Built to run automatically every Monday at 8:00 AM (America/Toronto).
 
-## Architecture
+Architecture
 
-GH Archive (JSON.gz) 
-    → Python + Polars (Extract)
-    → AWS S3 (Raw Parquet)
-    → Snowflake (RAW_GITHUB_EVENTS)
-    → dbt (Transform)
-    → Snowflake (CLEANED_GITHUB_EVENT_TABLE)
+GH Archive (JSON.gz)
+→ Python + Polars (Extract)
+→ AWS S3 (Raw Parquet)
+→ Snowflake (RAW_GITHUB_EVENTS)
+→ dbt (Transform & Test)
+→ Snowflake (CLEANED_GITHUB_EVENT_TABLE)• Orchestration: Prefect 3.9.5 (EXTRACTING-LOADING-FLOW → DBT-TRANSFORMATION-FLOW as subflow)
+• CI/CD & Security: GitHub Actions + Keyless AWS IAM OIDC + Branch Protection Rules (main)
 
-**Orchestration:** Prefect 3.9.5
-**Flow:** `EXTRACTING-LOADING-FLOW` → `DBT-TRANSFORMATION-FLOW` (as subflow)
+Pipeline Steps
 
-### Pipeline Steps
+1. Extract (extract_data.py)
+	• Downloads hourly GH Archive files for a given date range via httpx
+	• Streams and decompresses .json.gz files in memory
+	• Parses with Polars read_ndjson and concatenates all hours into one DataFrame
+	• Writes to Parquet (Snappy compression) in an in-memory BytesIO buffer
+2. Load to S3 (dump_in_aws_s3_bucket.py)
+	• Uploads Parquet buffer to S3 using boto3 multipart upload
+	• Bucket: elt-github-623955527676-ca-central-1-an
+	• Key: elt/raw/github.parquet
+	• TransferConfig: 1 MB chunk size, 16 MB multipart threshold, 5 concurrent threads
+3. Load to Snowflake (set_up_snowflake.py)
+	• Connects to Snowflake using credentials from ~/.dbt/profiles.yml
+	• Uses database TEST_DATABASE, schema RAW
+	• Creates table RAW_GITHUB_EVENTS if it doesn't exist
+	• Executes COPY INTO from S3 Stage @S3_STAGE/raw/github.parquet using MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE
+4. Transform with dbt (elt_project/)
+	• Model: unnested_table → CLEANED_GITHUB_EVENT_TABLE (materialized as a table)
+	• Unnests the repo VARIANT column into repo_id (NUMBER(38,0)), name (STRING), and url (STRING) alongside created_at and public
+	• Filters to WHERE public = TRUE and deduplicates to 1 row per repository using ROW_NUMBER() OVER (PARTITION BY repo_id ORDER BY created_at DESC) keeping rn = 1
+	• Enforces unique and not_null data tests via schema.yml
 
-1. **Extract (`extract_data.py`)**
-        - Downloads hourly GH Archive files for a given date range via `httpx`
-        - Streams + decompresses `.json.gz` files in memory
-        - Parses with Polars `read_ndjson`
-        - Concatenates all hours into one DataFrame
-        - Writes to Parquet (Snappy compression) in a `BytesIO` buffer
-
-2. **Load to S3 (`dump_in_aws_s3_bucket.py`)**
-        - Uploads Parquet buffer to S3 using `boto3` multipart upload
-        - Bucket: `elt-github-623955527676-ca-central-1-an`
-        - Key: `elt/raw/github.parquet`
-        - TransferConfig: 1MB chunk size, 16MB multipart threshold, 5 concurrent threads
-
-3. **Load to Snowflake (`set_up_snowflake.py`)**
-        - Connects to Snowflake using credentials from `~/.dbt/profiles.yml`
-        - Uses database `TEST_DATABASE`, schema `RAW`
-        - Creates table `RAW_GITHUB_EVENTS` if it doesn't exist
-        - Executes `COPY INTO` from S3 Stage `@S3_STAGE/raw/github.parquet`
-        - Uses `MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE` for Parquet mapping
-
-4. **Transform with dbt (`elt_project/`)**
-
-**Model:** `unnested_table` → `CLEANED_GITHUB_EVENT_TABLE`
-**Materialization:** `table`
-
-Unnests the `repo` VARIANT column into:
-- `repo_id` — `repo:id::NUMBER(38,0)`
-- `name` — `repo:name::STRING`
-- `url` — `repo:url::STRING`
-
-**Final columns:**
-- `repo_id`
-- `name`
-- `url`
-- `created_at`
-- `public`
-
-**Transformations:**
-- Filters to `WHERE public = TRUE`
-- Deduplicates to 1 row per repo using `ROW_NUMBER() OVER (PARTITION BY repo_id ORDER BY created_at DESC)` and keeps only `rn = 1` (latest event per repo)
-
-**Source:** `elt_source.RAW_GITHUB_EVENTS`
+Tech Stack
 
 
-## Tech Stack
+Layer	Tool
+Orchestration
+	Prefect 3
+Extraction
+	Python 3.14, httpx, Polars
+Storage
+	AWS S3, Parquet
+Warehouse
+	Snowflake
+Transformation
+	dbt (dbt-snowflake)
+Containerization
+	Docker, Docker Compose
+CI/CD & Quality
+	GitHub Actions, AWS IAM OIDC, Ruff
 
-| Layer | Tool |
-| :--- | :--- |
-| Orchestration | Prefect 3 |
-| Extraction | Python, httpx, Polars |
-| Storage | AWS S3, Parquet |
-| Warehouse | Snowflake |
-| Transformation | dbt |
-| Language | Python 3.12+ |
 
-## Project Structure
+Project Structure
 
 ELT/
-├── http://main.py # Prefect flows + tasks (entrypoint)
-├── extract_data.py # GH Archive → Parquet
-├── dump_in_aws_s3_bucket.py # Parquet → S3
-├── set_up_snowflake.py # S3 → Snowflake COPY INTO
-├── http://prefect.yaml # Deployment + schedule
+├── .github/
+│   └── workflows/
+│       └── ci.yml                 # GitHub Actions CI (Ruff, AWS OIDC, isolated dbt build)
+├── main.py                        # Prefect flows + tasks (entrypoint)
+├── extract_data.py                # GH Archive → Parquet
+├── dump_in_aws_s3_bucket.py       # Parquet → S3
+├── set_up_snowflake.py            # S3 → Snowflake COPY INTO
+├── prefect.yaml                   # Deployment + cron schedule
+├── Dockerfile                     # Hardened non-root Python 3.14 image
+├── docker-compose.yml             # Multi-container Prefect Server + Worker stack
+├── requirements.txt               # Pinned dependencies (including dbt-snowflake & ruff)
 ├── elt_project/
-│ ├── dbt_project.yml
-│ ├── models/
-│ │ ├── unnested_table.sql
-│ │ └── http://schema.yml
-│ └── http://profiles.yml (in ~/.dbt/)
+│   ├── dbt_project.yml
+│   └── models/
+│       ├── unnested_table.sql
+│       └── schema.yml
+├── .dockerignore
+├── .gitignore
 ├── .prefectignore
-└── http://README.md
+└── README.md
+CI/CD, Testing & Branch Protection
 
-## Setup
+Every push and Pull Request targeting main triggers .github/workflows/ci.yml (lint-and-dbt-build):
+1. Automated Linting (Ruff): Runs ruff check . as a strict read-only gatekeeper enforcing PEP 8 import ordering, logging hygiene, and code quality.
+2. Keyless AWS OIDC Authentication: Mints a short-lived OIDC JWT token (id-token: write) locked strictly to this repository's immutable GitHub ID—assuming a least-privilege AWS IAM Role with zero static AWS keys stored in GitHub.
+3. Isolated Snowflake CI Schema (dbt build --target ci): Dynamically generates ~/.dbt/profiles.yml inside the runner from encrypted GitHub Secrets (SNOWFLAKE_*) and executes dbt deps, dbt debug, and dbt build inside a dedicated temp schema so production/dev tables remain untouched.
+4. Protected main Branch: Branch protection rules require all changes to go through a Pull Request and pass lint-and-dbt-build before merging into main.
 
-### 1. Prerequisites
+Running with Docker (Recommended)
 
-- Python 3.12+
-- AWS CLI configured with profile `samson-elt`
-- Snowflake account with access to `TEST_DATABASE`
-- dbt + Prefect installed
-- S3 Stage `@S3_STAGE` already created in Snowflake
+The entire stack (Prefect Server + Prefect Worker + dbt + Snowflake connectors) is containerized with Docker Compose for reproducible, one-command execution.
 
-### 2. Install Dependencies
+Prerequisites
 
-```bash
-pip install prefect prefect-dbt polars httpx boto3 snowflake-connector-python dbt-snowflake
-### 3. Configure dbt Profile
+• Docker & Docker Compose installed
+• Host credentials configured at ~/.aws (profile samson-etl) and ~/.dbt/profiles.yml
 
-Create `~/.dbt/profiles.yml`:
+Start the Stack
+
+docker compose up --build -dThis automatically:
+1. Starts the Prefect 3 Server with health checks and persistent volume storage (prefect_data)
+2. Creates the elt-pool process work pool and deploys EXTRACTING-LOADING-FLOW/elt-flow from prefect.yaml
+3. Starts the Prefect Worker (elt) running as a non-root user (uid=1000) with read-only credential mounts (~/.aws and ~/.dbt)
+
+Monitor & Trigger Runs
+
+• Prefect UI: Open http://localhost:4200/deployments → select EXTRACTING-LOADING-FLOW/elt-flow → click Quick Run
+• Inspect Pipeline Logs:docker compose exec elt cat /home/ubuntu/ELT/app.log
+• Stop the Stack:docker compose down
+
+Running Locally (Without Docker)
+
+
+1. Install Dependencies
+
+pip install -r requirements.txt
+2. Configure dbt Profile (~/.dbt/profiles.yml)
+
 elt_project:
-  target: dev
-  outputs:
-    dev:
-      type: snowflake
-      account: <YOUR_ACCOUNT>
-      user: <YOUR_USER>
-      password: <YOUR_PASSWORD>
-      role: <YOUR_ROLE>
-      database: TEST_DATABASE
-      warehouse: <YOUR_WAREHOUSE>
-      schema: RAW
-      threads: 4
-### 4. Configure AWS
+target: dev
+outputs:
+dev:
+type: snowflake
+account: <YOUR_ACCOUNT>
+user: <YOUR_USER>
+password: <YOUR_PASSWORD>
+role: <YOUR_ROLE>
+database: TEST_DATABASE
+warehouse: <YOUR_WAREHOUSE>
+schema: RAW
+threads: 4
+3. Configure AWS CLI & Run
+
 aws configure --profile samson-elt
-## Running Locally
-
-### Run the full pipeline once
 python main.py
-Or run via Prefect:
-prefect run --flow main_flow
-This will run:
-1. Extract
-2. Load to S3
-3. Load to Snowflake
-4. Run dbt `deps` + `build` as a subflow
+Error Handling & Reliability
 
-### Run only dbt
-cd elt_project
-dbt build
-## Deployment (EC2 + Prefect)
+• All Prefect tasks use retries=3 with backoff
+• logger.exception() + raise pattern logs full tracebacks AND propagates failures to Prefect
+• Graceful early exit if no data is retrieved from GH Archive
+• CREATE TABLE IF NOT EXISTS prevents data loss on re-runs
+• dbt executes as a subflow, ensuring transformations never run on stale data if Extract/Load fails
 
-The pipeline is deployed as a Prefect Deployment with a work pool.
+Author
 
-*`prefect.yaml`:*
-name: ELT
-prefect-version: 3.9.5
-
-pull:
-- prefect.deployments.steps.set_working_directory:
-    directory: /home/ubuntu/ELT
-
-deployments:
-    - name: elt-flow
-    entrypoint: main.py:main_flow
-    work_pool:
-      name: elt-pool
-    schedules:
-            - cron: "0 8 * * 1"
-        timezone: "America/Toronto"
-        active: true
-*Deploy:*
-prefect deploy --all
-*Start worker on EC2:*
-prefect worker start --pool elt-pool
-Schedule: *Every Monday at 8:00 AM America/Toronto*
-
-## Error Handling & Reliability
-
-- All Prefect tasks use `retries=3` with backoff
-- `logger.exception()` + `raise` pattern: errors are logged AND propagated to Prefect, so failures are not silently swallowed
-- Graceful early exit: if no data is retrieved from GH Archive, the flow logs and returns instead of trying to upload an empty file
-- `CREATE TABLE IF NOT EXISTS` prevents data loss on re-runs
-- dbt runs as a *subflow*, not a separate scheduled flow — if Extract/Load fails, dbt will NOT run on stale data
-
-## Logging
-
-Logs are written to `app.log` in the project root:
-2026-01-01 08:00:00 - INFO - extraction step has started
-2026-01-01 08:00:05 - INFO - Downloading: https://data.gharchive.org/2026-01-01-0.json.gz
-2026-01-01 08:00:10 - INFO - done uploading file to bucket
-2026-01-01 08:00:12 - INFO - parquet file successfully uploaded
-Prefect UI also shows task-level logs and flow run history.
-
-## dbt Models
-
-### `unnested_table` → `CLEANED_GITHUB_EVENT_TABLE`
-
-*Source:* `TEST_DATABASE.RAW.RAW_GITHUB_EVENTS`
-SELECT
-    repo:id::NUMBER(38,0) AS repo_id,
-    repo:name::STRING AS name,
-    repo:url::STRING AS url,
-    public
-FROM {{ source('elt_source', 'RAW_GITHUB_EVENTS') }}
-WHERE public = TRUE
-Materialized as a `table`.
-
-
-| **Containerization** | Docker, Docker Compose |
-
-## Running with Docker (Recommended)
-
-The entire stack (Prefect Server + Prefect Worker + dbt + Snowflake connectors) is containerized with **Docker Compose** for reproducible, one-command execution.
-
-### Prerequisites
-- Docker & Docker Compose installed
-- Host credentials configured at `~/.aws` (profile `samson-elt`) and `~/.dbt/profiles.yml`
-
-### Start the Stack
-```bash
-docker compose up --build -d
-```
-
-This automatically:
-1. Starts the **Prefect 3 Server** with health checks and persistent volume storage (`prefect_data`)
-2. Creates the `elt-pool` process work pool and deploys `EXTRACTING-LOADING-FLOW/elt-flow` from `prefect.yaml`
-3. Starts the **Prefect Worker** (`elt`) running as a non-root user (`uid=1000`) with read-only credential mounts (`~/.aws` and `~/.dbt`)
-
-### Monitor & Trigger Runs
-- **Prefect UI:** Open `http://localhost:4200/deployments` → select **`EXTRACTING-LOADING-FLOW/elt-flow`** → click **Quick Run**
-- **Inspect Pipeline Logs:**
-  ```bash
-  docker compose exec elt cat /home/ubuntu/ELT/app.log
-  ```
-- **Stop the Stack:**
-  ```bash
-  docker compose down
-  ```
-
-## Author
-
-Samson — ELT / Data Engineering Project
-
+Samson — Data Engineering & Cloud ELT Project
