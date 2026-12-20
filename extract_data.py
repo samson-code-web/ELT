@@ -1,7 +1,8 @@
-from datetime import datetime, timedelta
 import gzip
 import io
 import logging
+from datetime import datetime, timedelta
+
 import httpx
 import polars as pl
 
@@ -41,8 +42,8 @@ def retrieve_data(start_date: datetime, end_date: datetime) -> io.BytesIO | None
                 logger.warning("Skipping missing hour %s-%s: %s", date_part, hour_part, e)
             except httpx.RequestError as e:
                 logger.error("Network error downloading %s-%s: %s", date_part, hour_part, e)
-            except Exception as e:
-                logger.exception("Failed parsing %s-%s: %s", date_part, hour_part, e)
+            except Exception:
+                logger.exception("Failed parsing %s-%s:", date_part, hour_part)
 
             current_date += delta
 

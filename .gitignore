@@ -20,3 +20,5 @@ secrets.yml
 .vscode/
 .idea/
 .DS_Store
+
+app.log

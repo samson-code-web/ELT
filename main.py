@@ -1,11 +1,13 @@
-from prefect_dbt import PrefectDbtRunner , PrefectDbtSettings
-from set_up_snowflake import setting_up_snowflake
-from dump_in_aws_s3_bucket import send_to_bucket
-from extract_data import retrieve_data
-from prefect import flow , task
+import logging
 from datetime import datetime
 from pathlib import Path
-import logging
+
+from prefect import flow, task
+from prefect_dbt import PrefectDbtRunner, PrefectDbtSettings
+
+from dump_in_aws_s3_bucket import send_to_bucket
+from extract_data import retrieve_data
+from set_up_snowflake import setting_up_snowflake
 
 logger = logging.getLogger("elt")
 logger.setLevel(logging.INFO)
@@ -48,7 +50,9 @@ def execute_dbt_pipeline(project_dir: Path, profiles_dir: Path) -> None:
     runner.invoke(["build"])
 
 @flow(name="DBT-TRANSFORMATION-FLOW", log_prints=True)
-def dbt_orchestration_flow( project_dir: Path = Path(__file__).resolve().parent / 'elt_project', profiles_dir: Path = Path.home() / ".dbt") -> None:
+def dbt_orchestration_flow( project_dir: Path | None = None, profiles_dir: Path | None = None, )-> None:
+    project_dir = project_dir or (Path(__file__).resolve().parent / "elt_project")
+    profiles_dir = profiles_dir or (Path.home() / ".dbt")
     logger.info(f"Starting dbt build for project at {project_dir}...")
     execute_dbt_pipeline(project_dir=project_dir, profiles_dir=profiles_dir)
     logger.info("dbt build completed successfully.")
@@ -65,5 +69,3 @@ def main_flow() -> None:
     snow_set_up()
 
     dbt_orchestration_flow(project_dir= Path(__file__).resolve().parent / 'elt_project', profiles_dir= Path.home() / ".dbt")
-
-
