@@ -23,3 +23,4 @@ SELECT
     public
 FROM ranked_events
 WHERE rn = 1
+ORDER BY created_at DESC

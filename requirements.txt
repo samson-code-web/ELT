@@ -121,6 +121,7 @@ rich-rst==2.2.0
 rpds-py==2026.9.1
 ruamel.yaml==0.19.1
 ruff==0.17.8
+pytest==8.4.2
 s3transfer==0.19.3
 semver==3.1.2
 sgqlc==19

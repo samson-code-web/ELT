@@ -22,7 +22,7 @@ models:
 
 sources:
   - name: elt_source
-    database: TEST_DATABASE
-    schema: RAW
+    database: GIT_DATABASE
+    schema: CUR
     tables:
       - name: RAW_GITHUB_EVENTS
