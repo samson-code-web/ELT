@@ -1,5 +1,6 @@
-import io
 import logging
+import os
+from pathlib import Path
 
 import boto3
 from boto3.s3.transfer import TransferConfig
@@ -15,20 +16,29 @@ from botocore.exceptions import (
 
 logger = logging.getLogger(f"elt.{__name__}")
 config = TransferConfig(
-    multipart_chunksize= 1 * 1024 * 1024,
-    multipart_threshold= 16 * 1024 * 1024,
-    max_concurrency=5,
-    use_threads=True
-    )
+    multipart_chunksize=8 * 1024 * 1024,
+    multipart_threshold=16 * 1024 * 1024,
+    max_concurrency=2,
+    use_threads=True,
+)
 
-def send_to_bucket(file: io.BytesIO | None):
 
+def send_to_bucket(file: Path | None, key: str):
     if file is not None:
         try:
             client = boto3.client("s3")
             logger.info("Sending file to bucket")
-            client.upload_fileobj(Fileobj=file, Bucket="elt-github-623955527676-ca-central-1-an", Key="elt/raw/github.parquet", Config=config)
-            logger.info('done uploading file to bucket')
+            client.upload_file(
+                Filename=str(file),
+                Bucket=os.getenv("S3_BUCKET_NAME", "elt-github-623955527676-ca-central-1-an"),
+                Key=key,
+                Config=config,
+            )
+            logger.info("Done uploading file to bucket")
+            try:
+                file.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Uploaded file but could not remove temporary file %s", file, exc_info=True)
 
         except ProfileNotFound:
             logger.exception("AWS profile not found:")

@@ -7,7 +7,7 @@ WORKDIR /home/ubuntu/ELT
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY main.py dump_in_aws_s3_bucket.py extract_data.py set_up_snowflake.py prefect.yaml ./
+COPY main.py dump_in_aws_s3_bucket.py extract_data.py set_up_snowflake.py test_extract_data.py prefect.yaml ./
 
 COPY elt_project/ ./elt_project/
 
